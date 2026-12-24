@@ -562,8 +562,8 @@ export function App() {
           style={
             toastScene
               ? {
-                  background: `linear-gradient(90deg, transparent, ${toastScene.primary}, ${toastScene.accent}, transparent)`,
-                }
+                background: `linear-gradient(90deg, transparent, ${toastScene.primary}, ${toastScene.accent}, transparent)`,
+              }
               : undefined
           }
         />

@@ -353,21 +353,22 @@ export const RIBBON_FRAGMENT = /* glsl */ `
     float age = vUv.x;
     float across = vUv.y;
 
-    float absCross = abs(across);
-    float core = exp(-absCross * 4.4);
-    float sheath = exp(-absCross * 1.45) * 0.72;
+    // C∞-smooth Gaussian light profile (no sharp centerline crease)
+    float c2 = across * across;
+    float core = exp(-c2 * 14.0);
+    float sheath = exp(-c2 * 2.6) * 0.68;
 
-    float shimmer = 0.8 + 0.2 * sin(age * 16.0 - uTime * 8.5 + across * 2.0);
+    float shimmer = 0.82 + 0.18 * sin(age * 16.0 - uTime * 8.0 + across * 1.6);
 
-    vec3 col = mix(uRibbonA, uRibbonB, smoothstep(0.0, 0.95, age + absCross * 0.25));
-    col = mix(col, vec3(1.0), core * 0.58 * (1.0 - age * 0.65));
+    vec3 col = mix(uRibbonA, uRibbonB, smoothstep(0.0, 0.95, age + c2 * 0.2));
+    col = mix(col, vec3(1.0), core * 0.62 * (1.0 - age * 0.6));
 
-    float headFade = smoothstep(0.0, 0.04, age);
-    float tailFade = pow(max(0.0, 1.0 - age), 1.4);
-    float alpha = (core + sheath) * headFade * tailFade * shimmer * uOpacity * 0.78;
+    float headFade = smoothstep(0.0, 0.035, age);
+    float tailFade = pow(max(0.0, 1.0 - age), 1.55);
+    float alpha = (core + sheath) * headFade * tailFade * shimmer * uOpacity * 0.8;
 
     if (alpha <= 0.002) discard;
-    gl_FragColor = vec4(col * 1.35, alpha);
+    gl_FragColor = vec4(col * 1.38, alpha);
   }
 `;
 

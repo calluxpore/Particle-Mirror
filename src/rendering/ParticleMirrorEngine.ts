@@ -189,8 +189,8 @@ export class ParticleMirrorEngine {
   private trailCursor = 0;
   private activeTrailCount = 0;
 
-  private prevLeftHand = { x: 0.5, y: 0.5, active: false };
-  private prevRightHand = { x: 0.5, y: 0.5, active: false };
+  private prevLeftHand = { x: 0.5, y: 0.5, midX: 0.5, midY: 0.5, active: false };
+  private prevRightHand = { x: 0.5, y: 0.5, midX: 0.5, midY: 0.5, active: false };
 
   // Layer 5: Gossamer pose constellation filaments
   private readonly filamentGeom: THREE.BufferGeometry;
@@ -1069,7 +1069,7 @@ export class ParticleMirrorEngine {
 
   private emitHandTrail(
     hand: { x: number; y: number; vx: number; vy: number; speed: number; active: boolean },
-    prev: { x: number; y: number; active: boolean },
+    prev: { x: number; y: number; midX: number; midY: number; active: boolean },
     colorMixBase: number
   ): void {
     if (!hand.active) {
@@ -1078,18 +1078,33 @@ export class ParticleMirrorEngine {
     }
 
     const speed = Math.min(hand.speed, 3.0);
-    const count = Math.min(16, Math.max(3, Math.floor(3 + speed * 9)));
-    const startX = prev.active ? prev.x : hand.x;
-    const startY = prev.active ? prev.y : hand.y;
+    const count = Math.min(18, Math.max(4, Math.floor(4 + speed * 10)));
     const sx = this.mapScaleX;
     const sy = this.mapScaleY;
 
-    for (let i = 0; i < count; i++) {
-      const lerpT = count > 1 ? i / (count - 1) : 1;
-      const u = startX + (hand.x - startX) * lerpT;
-      const v = startY + (hand.y - startY) * lerpT;
+    // Emit sparks along a C¹-continuous Quadratic Bézier curve between midpoints
+    if (!prev.active) {
+      prev.x = hand.x;
+      prev.y = hand.y;
+      prev.midX = hand.x;
+      prev.midY = hand.y;
+      prev.active = true;
+    }
 
-      const spread = 0.06 + speed * 0.08;
+    const p0x = prev.midX;
+    const p0y = prev.midY;
+    const cx = prev.x;
+    const cy = prev.y;
+    const p2x = (prev.x + hand.x) * 0.5;
+    const p2y = (prev.y + hand.y) * 0.5;
+
+    for (let i = 0; i < count; i++) {
+      const t = count > 1 ? i / (count - 1) : 1;
+      const omt = 1 - t;
+      const u = omt * omt * p0x + 2 * omt * t * cx + t * t * p2x;
+      const v = omt * omt * p0y + 2 * omt * t * cy + t * t * p2y;
+
+      const spread = 0.045 + speed * 0.065;
       const angle = Math.random() * 6.283185;
       const radius = Math.random() * spread;
 
@@ -1103,23 +1118,25 @@ export class ParticleMirrorEngine {
 
       this.trailPos[i3] = (u - 0.5) * sx + Math.cos(angle) * radius;
       this.trailPos[i3 + 1] = (0.5 - v) * sy + Math.sin(angle) * radius;
-      this.trailPos[i3 + 2] = 0.72 + (Math.random() - 0.5) * 0.28;
+      this.trailPos[i3 + 2] = 0.72 + (Math.random() - 0.5) * 0.24;
 
-      const burstVel = 0.35 + speed * 0.68;
-      this.trailVel[i3] = hand.vx * 0.78 + Math.cos(angle) * burstVel * Math.random();
-      this.trailVel[i3 + 1] = -hand.vy * 0.78 + Math.sin(angle) * burstVel * Math.random() + 0.32;
-      this.trailVel[i3 + 2] = (Math.random() - 0.5) * 0.85;
+      const burstVel = 0.28 + speed * 0.6;
+      this.trailVel[i3] = hand.vx * 0.72 + Math.cos(angle) * burstVel * Math.random();
+      this.trailVel[i3 + 1] = -hand.vy * 0.72 + Math.sin(angle) * burstVel * Math.random() + 0.3;
+      this.trailVel[i3 + 2] = (Math.random() - 0.5) * 0.7;
 
       this.trailAge[idx] = 0.0;
-      this.trailLife[idx] = 0.72 + Math.random() * 0.6;
-      this.trailSize[idx] = 0.22 + Math.random() * 0.34;
+      this.trailLife[idx] = 0.76 + Math.random() * 0.62;
+      this.trailSize[idx] = 0.22 + Math.random() * 0.32;
       this.trailColorMix[idx] = Math.max(
         0,
-        Math.min(1, colorMixBase + (Math.random() - 0.5) * 0.24)
+        Math.min(1, colorMixBase + (Math.random() - 0.5) * 0.22)
       );
       this.trailSeed[idx] = Math.random();
     }
 
+    prev.midX = p2x;
+    prev.midY = p2y;
     prev.x = hand.x;
     prev.y = hand.y;
     prev.active = true;
