@@ -250,6 +250,22 @@ export const DebugOverlay = forwardRef<HTMLCanvasElement, DebugOverlayProps>(
             </span>
           </div>
           <div className="debug-row">
+            <span className="debug-key">Bloom</span>
+            <span className="debug-val">{telemetry.bloomEnabled ? 'ON' : 'OFF'}</span>
+          </div>
+          <div className="debug-row">
+            <span className="debug-key">Hand Resonance</span>
+            <span className="debug-val">{telemetry.energyArcActive ? 'ARC' : '--'}</span>
+          </div>
+          <div className="debug-row">
+            <span className="debug-key">Audio</span>
+            <span className="debug-val">
+              {telemetry.audioPlaying
+                ? `ON (${Math.round(telemetry.audioEnergy * 100)}%)`
+                : 'MUTED'}
+            </span>
+          </div>
+          <div className="debug-row">
             <span className="debug-key">Particles</span>
             <span className="debug-val">{telemetry.particleCount.toLocaleString()}</span>
           </div>
@@ -257,8 +273,10 @@ export const DebugOverlay = forwardRef<HTMLCanvasElement, DebugOverlayProps>(
 
         <div className="debug-footer">
           <span><kbd>D</kbd> Debug</span>
-          <span><kbd>C</kbd> Scene</span>
-          <span><kbd>F</kbd> Fullscreen</span>
+          <span><kbd>C</kbd>/<kbd>1–6</kbd> Scene</span>
+          <span><kbd>B</kbd> Bloom</span>
+          <span><kbd>M</kbd> Music</span>
+          <span><kbd>F</kbd> Full</span>
         </div>
       </aside>
     );

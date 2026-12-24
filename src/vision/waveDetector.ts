@@ -69,7 +69,6 @@ function averageHandPoint(
   const iVis = index.visibility;
   const pVis = pinky.visibility;
 
-  // Weight wrist more heavily while pulling toward the palm centroid for smoother trails
   const wWeight = 0.5 * Math.max(0.05, wVis);
   const iWeight = 0.25 * Math.max(0.05, iVis);
   const pWeight = 0.25 * Math.max(0.05, pVis);
@@ -106,9 +105,7 @@ export class WaveDetector {
       };
     }
 
-    // Landmarks are already mirrored (x = 1 - rawX)
     const leftHandRes = this.updateSingleHand(
-      'left',
       this.left,
       landmarks[15],
       landmarks[19],
@@ -118,7 +115,6 @@ export class WaveDetector {
     );
 
     const rightHandRes = this.updateSingleHand(
-      'right',
       this.right,
       landmarks[16],
       landmarks[20],
@@ -192,7 +188,6 @@ export class WaveDetector {
   }
 
   private updateSingleHand(
-    _side: 'left' | 'right',
     state: HandTrackerState,
     wrist: PoseLandmark2D,
     index: PoseLandmark2D,
@@ -265,7 +260,6 @@ export class WaveDetector {
       const dy = Math.abs(state.y - state.anchorY);
 
       if (dy > MAX_SWING_DY) {
-        // Large vertical motion looks like raising/lowering arm, not waving
         state.direction = 0;
         state.anchorX = state.x;
         state.anchorY = state.y;

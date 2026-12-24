@@ -30,6 +30,34 @@ export class VisionEngine {
   private invertMask = false;
   private invertStreak = 0;
   private lastTimestamp = 0;
+  private frameParity = 0;
+  private maskVersion = 0;
+
+  // Cached results for interleaved inference (Pose on even calls, Segmenter on odd calls)
+  private cachedLandmarks: PoseLandmark2D[] | null = null;
+  private cachedPoseDetected = false;
+  private cachedCorePoseVisible = false;
+  private cachedFgCount = 0;
+  private cachedEdgeCount = 0;
+  private cachedSegCoverage = 0;
+  private cachedLeftHand: VisionSnapshot['leftHand'] = {
+    x: 0.5,
+    y: 0.5,
+    vx: 0,
+    vy: 0,
+    speed: 0,
+    visibility: 0,
+    active: false,
+  };
+  private cachedRightHand: VisionSnapshot['rightHand'] = {
+    x: 0.5,
+    y: 0.5,
+    vx: 0,
+    vy: 0,
+    speed: 0,
+    visibility: 0,
+    active: false,
+  };
 
   // Pre-allocated typed arrays to keep per-frame GC pressure near zero
   private readonly fgPointsX = new Float32Array(MAX_FG_POINTS);
@@ -51,15 +79,16 @@ export class VisionEngine {
   public async initialize(): Promise<void> {
     const vision = await FilesetResolver.forVisionTasks(WASM_CDN_URL);
 
-    // Prefer GPU delegate for real-time performance, with clean CPU fallback
+    // Run ImageSegmenter on CPU (WASM SIMD) to avoid blocking gl.readPixels() GPU stalls.
+    // Run PoseLandmarker on GPU (outputs only 33 floats, no pixel readback), with CPU fallback.
     try {
-      const [pose, segmenter] = await this.createModels(vision, 'GPU');
+      const [pose, segmenter] = await this.createModels(vision, 'GPU', 'CPU');
       this.poseLandmarker = pose;
       this.imageSegmenter = segmenter;
-      this.delegateLabel = 'GPU';
+      this.delegateLabel = 'GPU+CPU';
     } catch {
       this.disposeModels();
-      const [pose, segmenter] = await this.createModels(vision, 'CPU');
+      const [pose, segmenter] = await this.createModels(vision, 'CPU', 'CPU');
       this.poseLandmarker = pose;
       this.imageSegmenter = segmenter;
       this.delegateLabel = 'CPU';
@@ -79,100 +108,114 @@ export class VisionEngine {
     const ts = Math.max(Math.round(nowMs), this.lastTimestamp + 1);
     this.lastTimestamp = ts;
 
-    let mirroredLandmarks: PoseLandmark2D[] | null = null;
-    let poseDetected = false;
-    let corePoseVisible = false;
+    // Interleave PoseLandmarker and ImageSegmenter across frames to cut per-frame blocking in half
+    const runPose = (this.frameParity & 1) === 0;
+    this.frameParity++;
 
-    const poseResult = this.poseLandmarker.detectForVideo(video, ts);
-    try {
-      const firstPose = poseResult.landmarks?.[0];
-      if (firstPose && firstPose.length > 0) {
-        poseDetected = true;
-        mirroredLandmarks = new Array(firstPose.length);
-        for (let i = 0; i < firstPose.length; i++) {
-          const lm = firstPose[i];
-          mirroredLandmarks[i] = {
-            // Mirror X so webcam feels like a mirror
-            x: 1 - lm.x,
-            y: lm.y,
-            z: lm.z,
-            visibility: lm.visibility ?? 0.85,
-          };
+    let waveEvent: VisionSnapshot['waveEvent'] = null;
+
+    if (runPose) {
+      let mirroredLandmarks: PoseLandmark2D[] | null = null;
+      let poseDetected = false;
+      let corePoseVisible = false;
+
+      const poseResult = this.poseLandmarker.detectForVideo(video, ts);
+      try {
+        const firstPose = poseResult.landmarks?.[0];
+        if (firstPose && firstPose.length > 0) {
+          poseDetected = true;
+          mirroredLandmarks = new Array(firstPose.length);
+          for (let i = 0; i < firstPose.length; i++) {
+            const lm = firstPose[i];
+            mirroredLandmarks[i] = {
+              x: 1 - lm.x,
+              y: lm.y,
+              z: lm.z,
+              visibility: lm.visibility ?? 0.85,
+            };
+          }
+
+          const noseVis = mirroredLandmarks[0]?.visibility ?? 0;
+          const lShoulderVis = mirroredLandmarks[11]?.visibility ?? 0;
+          const rShoulderVis = mirroredLandmarks[12]?.visibility ?? 0;
+          corePoseVisible =
+            noseVis >= 0.45 || lShoulderVis >= 0.45 || rShoulderVis >= 0.45;
         }
-
-        const noseVis = mirroredLandmarks[0]?.visibility ?? 0;
-        const lShoulderVis = mirroredLandmarks[11]?.visibility ?? 0;
-        const rShoulderVis = mirroredLandmarks[12]?.visibility ?? 0;
-        corePoseVisible =
-          noseVis >= 0.45 || lShoulderVis >= 0.45 || rShoulderVis >= 0.45;
+      } finally {
+        poseResult.close();
       }
-    } finally {
-      poseResult.close();
+
+      this.cachedLandmarks = mirroredLandmarks;
+      this.cachedPoseDetected = poseDetected;
+      this.cachedCorePoseVisible = corePoseVisible;
+
+      const waveUpdate = this.waveDetector.update(mirroredLandmarks, nowMs);
+      this.cachedLeftHand = waveUpdate.leftHand;
+      this.cachedRightHand = waveUpdate.rightHand;
+      waveEvent = waveUpdate.waveEvent;
+    } else {
+      const segResult = this.imageSegmenter.segmentForVideo(video, ts);
+      try {
+        const masks = segResult.confidenceMasks;
+        if (masks && masks.length > 0) {
+          const chosenIdx = this.pickConfidenceMaskIndex(masks.length);
+          const mask = masks[chosenIdx];
+          const mw = mask.width;
+          const mh = mask.height;
+          const rawFloat = mask.getAsFloat32Array();
+          const totalPixels = mw * mh;
+
+          if (!this.maskBuffer || this.maskBuffer.length !== totalPixels) {
+            this.maskBuffer = new Float32Array(totalPixels);
+          }
+          // Copy out immediately so segResult.close() can release GPU/WASM memory right away
+          this.maskBuffer.set(rawFloat.subarray(0, totalPixels));
+          this.maskWidth = mw;
+          this.maskHeight = mh;
+          this.maskVersion++;
+
+          this.updateMaskInversionGuard(this.cachedLandmarks, this.maskBuffer, mw, mh);
+
+          const extracted = this.extractSilhouettePoints(
+            this.maskBuffer,
+            mw,
+            mh,
+            this.invertMask
+          );
+          this.cachedFgCount = extracted.fgCount;
+          this.cachedEdgeCount = extracted.edgeCount;
+          this.cachedSegCoverage = extracted.coverage;
+        }
+      } finally {
+        segResult.close();
+      }
     }
 
-    let fgCount = 0;
-    let edgeCount = 0;
-    let segmentationCoverage = 0;
-
-    const segResult = this.imageSegmenter.segmentForVideo(video, ts);
-    try {
-      const masks = segResult.confidenceMasks;
-      if (masks && masks.length > 0) {
-        const chosenIdx = this.pickConfidenceMaskIndex(masks.length);
-        const mask = masks[chosenIdx];
-        const mw = mask.width;
-        const mh = mask.height;
-        const rawFloat = mask.getAsFloat32Array();
-        const totalPixels = mw * mh;
-
-        if (!this.maskBuffer || this.maskBuffer.length !== totalPixels) {
-          this.maskBuffer = new Float32Array(totalPixels);
-        }
-        // Copy out immediately so segResult.close() can release GPU/WASM memory right away
-        this.maskBuffer.set(rawFloat.subarray(0, totalPixels));
-        this.maskWidth = mw;
-        this.maskHeight = mh;
-
-        this.updateMaskInversionGuard(mirroredLandmarks, this.maskBuffer, mw, mh);
-
-        const extracted = this.extractSilhouettePoints(
-          this.maskBuffer,
-          mw,
-          mh,
-          this.invertMask
-        );
-        fgCount = extracted.fgCount;
-        edgeCount = extracted.edgeCount;
-        segmentationCoverage = extracted.coverage;
-      }
-    } finally {
-      segResult.close();
-    }
-
-    const waveUpdate = this.waveDetector.update(mirroredLandmarks, nowMs);
     const personDetected =
-      (poseDetected && corePoseVisible) || segmentationCoverage > MIN_SEG_COVERAGE;
+      (this.cachedPoseDetected && this.cachedCorePoseVisible) ||
+      this.cachedSegCoverage > MIN_SEG_COVERAGE;
     const inferenceMs = performance.now() - startMs;
 
     return {
       timestamp: nowMs,
       personDetected,
-      poseDetected,
-      segmentationCoverage,
-      landmarks: mirroredLandmarks,
-      leftHand: waveUpdate.leftHand,
-      rightHand: waveUpdate.rightHand,
-      waveEvent: waveUpdate.waveEvent,
+      poseDetected: this.cachedPoseDetected,
+      segmentationCoverage: this.cachedSegCoverage,
+      landmarks: this.cachedLandmarks,
+      leftHand: this.cachedLeftHand,
+      rightHand: this.cachedRightHand,
+      waveEvent,
       fgPointsX: this.fgPointsX,
       fgPointsY: this.fgPointsY,
-      fgCount,
+      fgCount: this.cachedFgCount,
       edgePointsX: this.edgePointsX,
       edgePointsY: this.edgePointsY,
-      edgeCount,
+      edgeCount: this.cachedEdgeCount,
       maskData: this.maskBuffer,
       maskWidth: this.maskWidth,
       maskHeight: this.maskHeight,
       maskInverted: this.invertMask,
+      maskVersion: this.maskVersion,
       inferenceMs,
     };
   }
@@ -187,13 +230,14 @@ export class VisionEngine {
 
   private async createModels(
     vision: Awaited<ReturnType<typeof FilesetResolver.forVisionTasks>>,
-    delegate: 'GPU' | 'CPU'
+    poseDelegate: 'GPU' | 'CPU',
+    segDelegate: 'GPU' | 'CPU'
   ): Promise<[PoseLandmarker, ImageSegmenter]> {
     return Promise.all([
       PoseLandmarker.createFromOptions(vision, {
         baseOptions: {
           modelAssetPath: POSE_MODEL_URL,
-          delegate,
+          delegate: poseDelegate,
         },
         runningMode: 'VIDEO',
         numPoses: 1,
@@ -205,7 +249,7 @@ export class VisionEngine {
       ImageSegmenter.createFromOptions(vision, {
         baseOptions: {
           modelAssetPath: SEGMENTER_MODEL_URL,
-          delegate,
+          delegate: segDelegate,
         },
         runningMode: 'VIDEO',
         outputCategoryMask: false,
@@ -302,8 +346,8 @@ export class VisionEngine {
     mh: number,
     invert: boolean
   ): { fgCount: number; edgeCount: number; coverage: number } {
-    const stride = mw * mh > 60000 ? 3 : 2;
-    const neighborOffset = 2;
+    const stride = 3;
+    const neighborOffset = 3;
     const invW = 1 / mw;
     const invH = 1 / mh;
 

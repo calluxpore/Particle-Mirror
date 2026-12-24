@@ -5,11 +5,16 @@ export interface ColorScene {
   name: string;
   subtitle: string;
   background: string;
+  nebulaA: string;
+  nebulaB: string;
   primary: string;
   secondary: string;
   accent: string;
   trailA: string;
   trailB: string;
+  ribbonA: string;
+  ribbonB: string;
+  bloomStrength: number;
 }
 
 export interface HandPoint {
@@ -55,6 +60,7 @@ export interface VisionSnapshot {
   maskWidth: number;
   maskHeight: number;
   maskInverted: boolean;
+  maskVersion: number;
   inferenceMs: number;
 }
 
@@ -87,6 +93,10 @@ export interface DebugTelemetry {
   totalScenes: number;
   delegate: string;
   maskInverted: boolean;
+  bloomEnabled: boolean;
+  energyArcActive: boolean;
+  audioPlaying: boolean;
+  audioEnergy: number;
   wave: WaveDebugState;
   particleCount: number;
   cameraStatus: string;
