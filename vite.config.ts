@@ -9,6 +9,8 @@ export default defineConfig({
     host: 'localhost',
   },
   build: {
+    outDir: 'docs',
+    emptyOutDir: true,
     rollupOptions: {
       output: {
         manualChunks: {

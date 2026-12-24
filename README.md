@@ -22,9 +22,13 @@ npm run dev
 
 Open `http://localhost:5173` and allow webcam access.
 
-## Deploying to GitHub Pages
+## Deploying to GitHub Pages (No GitHub Actions)
 
-1. Push this repository to `main` on GitHub.
-2. Go to **Settings → Pages → Build and deployment → Source** and select **GitHub Actions**.
-
-Every push to `main` automatically builds and deploys `dist/` via [.github/workflows/deploy.yml](.github/workflows/deploy.yml).
+1. Build the static site into `docs/` and push:
+   ```bash
+   npm run build
+   git add -A
+   git commit -m "Deploy docs build to GitHub Pages"
+   git push origin main
+   ```
+2. On GitHub, go to **Settings → Pages → Build and deployment → Source** and select **Deploy from a branch** → Branch: **`main`**, Folder: **`/docs`** → **Save**.
