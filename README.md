@@ -24,7 +24,8 @@ Open `http://localhost:5173` and allow webcam access.
 
 ## Deploying to GitHub Pages
 
-1. Push this repository to `main` on GitHub.
-2. Go to **Settings → Pages → Build and deployment → Source** and select **GitHub Actions**.
+1. Go to **Settings → Pages → Build and deployment → Source** and select **GitHub Actions**. Branch-based publishing does not build the Vite application.
+2. Push to `main`, or run **Deploy to GitHub Pages** from the Actions tab.
 
 Every push to `main` automatically builds and deploys `dist/` via [.github/workflows/deploy.yml](.github/workflows/deploy.yml).
+If deployment fails at **Setup Pages** because the site is not configured, select **GitHub Actions** as the source and rerun the workflow.
